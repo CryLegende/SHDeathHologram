@@ -3,13 +3,16 @@ package org.Cry_Legende.sHDeathHologram;
 import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import de.oliver.fancyholograms.api.FancyHologramsPlugin;
 import de.oliver.fancyholograms.api.HologramManager;
 
-import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 
 public class SHDeathHologram extends JavaPlugin {
 
@@ -17,10 +20,12 @@ public class SHDeathHologram extends JavaPlugin {
     private boolean placeholderAPIEnabled;
     private DeathListener deathListener;
     private Messages messages;
+    // config.yml du serveur complété par le jar, remplacé par /shdeathhologram reload ; lu à chaque mort
+    private volatile YamlConfiguration config;
 
     @Override
     public void onEnable() {
-        saveDefaultConfig(); // Crée config.yml à partir des ressources s'il n'existe pas
+        config = loadConfigAtStartup(); // Crée config.yml à partir des ressources s'il n'existe pas
         messages = new Messages(this);
         messages.loadAtStartup();
 
@@ -54,27 +59,51 @@ public class SHDeathHologram extends JavaPlugin {
         return messages;
     }
 
+    /** config.yml tel que lu par le dernier chargement réussi, avec les valeurs du jar par défaut. */
+    @Override
+    public FileConfiguration getConfig() {
+        return config != null ? config : super.getConfig();
+    }
+
+    /**
+     * config.yml du dossier du plugin, complété par les options nouvelles du jar. Illisible au démarrage : les valeurs
+     * du jar s'appliquent et l'erreur est écrite dans la console.
+     */
+    private YamlConfiguration loadConfigAtStartup() {
+        try {
+            return FichierConfig.charger(this, "config.yml");
+        } catch (IOException | InvalidConfigurationException e) {
+            getLogger().severe("config.yml illisible, valeurs du jar utilisées : " + Messages.describe(Messages.cause(e)));
+            YamlConfiguration fallback = new YamlConfiguration();
+            try (InputStream in = getResource("config.yml")) {
+                if (in != null) {
+                    fallback.setDefaults(YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8)));
+                }
+            } catch (IOException jar) {
+                getLogger().warning("config.yml du jar illisible : " + jar.getMessage());
+            }
+            return fallback;
+        }
+    }
+
     /**
      * Relit config.yml et messages.yml. Renvoie null si tout est lu, sinon « fichier : erreur » : l'ancienne
      * configuration reste alors en mémoire. Les réglages sont lus à chaque mort, il n'y a rien d'autre à relancer.
      */
     String reloadAll() {
-        File config = new File(getDataFolder(), "config.yml");
-        if (!config.exists()) {
-            saveDefaultConfig();
-        }
+        YamlConfiguration loadedConfig;
         try {
-            Messages.loadStrict(config);
+            loadedConfig = FichierConfig.charger(this, "config.yml");
         } catch (IOException | InvalidConfigurationException e) {
-            return "config.yml : " + Messages.describe(e);
+            return "config.yml : " + Messages.describe(Messages.cause(e));
         }
         YamlConfiguration loadedMessages;
         try {
             loadedMessages = messages.read();
         } catch (IOException | InvalidConfigurationException e) {
-            return Messages.FILE + " : " + Messages.describe(e);
+            return Messages.FILE + " : " + Messages.describe(Messages.cause(e));
         }
-        reloadConfig();
+        config = loadedConfig;
         messages.apply(loadedMessages);
         return null;
     }
